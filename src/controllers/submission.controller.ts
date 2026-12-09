@@ -5,6 +5,11 @@ import Problem from "../models/Problem";
 import { runAgainstTestCases, LANGUAGE_IDS } from "../services/judge.service";
 import { LanguageId } from "../types";
 
+export const runCodeSchema = z.object({
+  problemId: z.string().min(1, "Problem ID required"),
+  code: z.string().min(1, "Code cannot be empty"),
+  language: z.enum(["javascript", "python", "cpp", "java"]),
+});
 
 export const submitCodeSchema = z.object({
   problemId: z.string().min(1, "Problem ID required"),
@@ -13,26 +18,63 @@ export const submitCodeSchema = z.object({
   battleRoomId: z.string().optional(),
 });
 
-
-export const submitCode = async (req: Request, res: Response): Promise<void> => {
+export const runCode = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { problemId, code, language, battleRoomId } = req.body;
+    const { problemId, code, language } = req.body;
 
-    
     const problem = await Problem.findById(problemId);
     if (!problem) {
       res.status(404).json({ success: false, message: "Problem not found" });
       return;
     }
 
-    
     const languageId = LANGUAGE_IDS[language] as LanguageId;
     if (!languageId) {
       res.status(400).json({ success: false, message: "Unsupported language" });
       return;
     }
 
-    
+    const publicTestCases = problem.testCases.filter((tc) => !tc.isHidden);
+    const casesToRun =
+      publicTestCases.length > 0 ? publicTestCases : problem.testCases.slice(0, 2);
+
+    const { testResults, passedTestCases, status, executionTime } =
+      await runAgainstTestCases(code, languageId, casesToRun);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        runResult: {
+          status,
+          passedTestCases,
+          totalTestCases: casesToRun.length,
+          executionTime,
+          testResults,
+        },
+      },
+    });
+  } catch (error) {
+    console.error("Run code error:", error);
+    res.status(500).json({ success: false, message: "Code execution failed" });
+  }
+};
+
+export const submitCode = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { problemId, code, language, battleRoomId } = req.body;
+
+    const problem = await Problem.findById(problemId);
+    if (!problem) {
+      res.status(404).json({ success: false, message: "Problem not found" });
+      return;
+    }
+
+    const languageId = LANGUAGE_IDS[language] as LanguageId;
+    if (!languageId) {
+      res.status(400).json({ success: false, message: "Unsupported language" });
+      return;
+    }
+
     const submission = await Submission.create({
       userId: req.user?.userId,
       problemId,
@@ -44,11 +86,9 @@ export const submitCode = async (req: Request, res: Response): Promise<void> => 
       totalTestCases: problem.testCases.length,
     });
 
-    
     const { testResults, passedTestCases, status, executionTime } =
       await runAgainstTestCases(code, languageId, problem.testCases);
 
-    
     submission.status = status;
     submission.testResults = testResults;
     submission.passedTestCases = passedTestCases;
@@ -64,7 +104,9 @@ export const submitCode = async (req: Request, res: Response): Promise<void> => 
           passedTestCases,
           totalTestCases: problem.testCases.length,
           executionTime,
-          testResults: testResults.filter((t) => !problem.testCases[t.testCaseIndex]?.isHidden),
+          testResults: testResults.filter(
+            (t) => !problem.testCases[t.testCaseIndex]?.isHidden
+          ),
         },
       },
     });
@@ -74,7 +116,6 @@ export const submitCode = async (req: Request, res: Response): Promise<void> => 
   }
 };
 
-
 export const getMySubmissions = async (req: Request, res: Response): Promise<void> => {
   try {
     const { problemId } = req.query;
@@ -83,7 +124,7 @@ export const getMySubmissions = async (req: Request, res: Response): Promise<voi
 
     const submissions = await Submission.find(filter)
       .populate("problemId", "title difficulty")
-      .select("-code -testResults") 
+      .select("-code -testResults")
       .sort({ createdAt: -1 })
       .limit(50);
 
@@ -92,7 +133,6 @@ export const getMySubmissions = async (req: Request, res: Response): Promise<voi
     res.status(500).json({ success: false, message: "Server error" });
   }
 };
-
 
 export const getSubmissionById = async (req: Request, res: Response): Promise<void> => {
   try {
